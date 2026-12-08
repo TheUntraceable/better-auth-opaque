@@ -83,13 +83,17 @@ export async function matchesLoginIdentity(
  * rotating that secret would change the answers for unknown emails only.
  * For the same reason it takes the setup as configured, not the in-memory
  * conversion of a 0.9 one, so upgrading the library changes nothing here.
+ * Usernames get their own prefix, so a username that reads like an email
+ * cannot land on that email's identifier.
  */
 export function fakeCredentialId(
 	configuredSetup: string,
-	email: string,
+	login: { email: string } | { username: string },
 ): Promise<string> {
 	return makeSignature(
-		`better-auth-opaque:fake-credential:${email}`,
+		"email" in login
+			? `better-auth-opaque:fake-credential:${login.email}`
+			: `better-auth-opaque:fake-username-credential:${login.username}`,
 		configuredSetup,
 	);
 }

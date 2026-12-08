@@ -67,6 +67,16 @@ type _VerifyPasswordKeys = Expect<
 >;
 const _verifyStatus: VerifyPasswordData["status"] = true;
 
+// Sign-in takes exactly one of email and username. Never called.
+const _signInIdentifier = () => {
+	void authClient.signIn.opaque({ email: "", password: "" });
+	void authClient.signIn.opaque({ username: "", password: "" });
+	// @ts-expect-error both
+	void authClient.signIn.opaque({ email: "", username: "", password: "" });
+	// @ts-expect-error neither
+	void authClient.signIn.opaque({ password: "" });
+};
+
 // Every preset and custom Argon2id parameters, as the library accepts them.
 const _keyStretching = [
 	opaqueClient({ keyStretching: "memory-constrained" }),

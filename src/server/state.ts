@@ -24,6 +24,7 @@ export type StatePayload =
 			purpose: typeof PURPOSE.signIn;
 			serverLoginState: string;
 			userId: string | null;
+			byUsername?: boolean;
 	  })
 	| (LoginIdentity & {
 			purpose: typeof PURPOSE.changePassword;

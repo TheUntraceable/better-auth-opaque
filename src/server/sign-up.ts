@@ -119,8 +119,19 @@ export const signUpEndpoints = (shared: Shared) => {
 						record,
 					);
 
-					// Parsed before the lookup so a disallowed or missing field is
-					// rejected the same way whether or not the email is registered.
+					// Checked and parsed before the lookup so a taken username, or a
+					// disallowed or missing field, is rejected the same way whether or
+					// not the email is registered.
+					if (
+						shared.usernamesUnsupported &&
+						(rest.username !== undefined || rest.displayUsername !== undefined)
+					) {
+						throw APIError.from(
+							"BAD_REQUEST",
+							OPAQUE_ERROR_CODES.USERNAME_UNSUPPORTED,
+						);
+					}
+					await shared.usernames?.checkSignUp(ctx, rest);
 					const additionalFields = parseUserInput(
 						ctx.context.options,
 						rest,

@@ -2,6 +2,11 @@ import { client, ready } from "@serenity-kit/opaque";
 import { fail, type Reply, type Requester } from "./request.js";
 import type { OpaqueFetchOptions, OpaqueResult } from "./types.js";
 
+// Exactly one of the two, as the server requires.
+type Identifier =
+	| { email: string; username?: never }
+	| { username: string; email?: never };
+
 type SignInData = Reply<"/opaque/sign-in/complete"> & {
 	exportKey: string;
 	sessionKey: string;
@@ -14,7 +19,8 @@ export const signInActions = ({
 	serverKeyMismatch,
 }: Requester) => ({
 	/**
-	 * Log in with OPAQUE. On success returns the session token and
+	 * Log in with OPAQUE, by email or, with Better Auth's username plugin
+	 * installed, by username. On success returns the session token and
 	 * user like `signIn.email`, plus:
 	 * - `exportKey`: the same key `signUp.opaque` returned, for
 	 *   unlocking client-side encrypted data.
@@ -24,12 +30,11 @@ export const signInActions = ({
 	opaque: (
 		{
 			fetchOptions: inline,
-			email,
 			password,
 			rememberMe,
 			callbackURL,
-		}: {
-			email: string;
+			...identifier
+		}: Identifier & {
 			password: string;
 			rememberMe?: boolean;
 			callbackURL?: string;
@@ -44,10 +49,12 @@ export const signInActions = ({
 				const { clientLoginState, startLoginRequest } = client.startLogin({
 					password,
 				});
-				const challenge = await post("/opaque/sign-in/challenge", {
-					email,
-					loginRequest: startLoginRequest,
-				});
+				const challenge = await post(
+					"/opaque/sign-in/challenge",
+					identifier.username === undefined
+						? { email: identifier.email, loginRequest: startLoginRequest }
+						: { username: identifier.username, loginRequest: startLoginRequest },
+				);
 				if (challenge.error) return challenge;
 				const login = finishLogin({
 					clientLoginState,
@@ -57,7 +64,9 @@ export const signInActions = ({
 				if (!login) {
 					// Wrong password (or no such account): the server never sees a
 					// proof, so this is decided entirely on the client.
-					return fail("INVALID_EMAIL_OR_PASSWORD", 401, "Unauthorized");
+					return identifier.username === undefined
+						? fail("INVALID_EMAIL_OR_PASSWORD", 401, "Unauthorized")
+						: fail("INVALID_USERNAME_OR_PASSWORD", 401, "Unauthorized");
 				}
 				if (serverKeyMismatch(login.serverStaticPublicKey)) {
 					return fail("SERVER_KEY_MISMATCH", 400, "Bad Request");

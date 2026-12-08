@@ -8,6 +8,7 @@ const defineCodes = <const T extends Record<string, string>>(codes: T) =>
 
 export const OPAQUE_ERROR_CODES = defineCodes({
 	INVALID_EMAIL_OR_PASSWORD: "Invalid email or password",
+	INVALID_USERNAME_OR_PASSWORD: "Invalid username or password",
 	INVALID_PASSWORD: "Invalid password",
 	PASSWORD_TOO_SHORT: "Password too short",
 	INVALID_LOGIN_STATE: "Invalid or expired login state",
@@ -18,6 +19,8 @@ export const OPAQUE_ERROR_CODES = defineCodes({
 	SIGN_UP_DISABLED: "Sign up is disabled",
 	TWO_FACTOR_UNSUPPORTED:
 		"Two-factor is enabled for this account but could not be applied to this sign-in",
+	USERNAME_UNSUPPORTED:
+		"Usernames need Better Auth's username plugin, in a version this plugin can use",
 	EMAIL_MISMATCH: "Email does not match the challenge",
 	USER_MISMATCH: "User does not match the authenticated session",
 	NO_OPAQUE_ACCOUNT: "No OPAQUE password is set for this account",

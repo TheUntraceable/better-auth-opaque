@@ -1,4 +1,4 @@
-import { APIError, generateId } from "better-auth";
+import { APIError, generateId, type User } from "better-auth";
 import { createAuthEndpoint, sendVerificationEmailFn } from "better-auth/api";
 import { parseUserOutput } from "better-auth/db";
 import * as z from "zod";
@@ -18,6 +18,7 @@ import {
 	normalizeEmail,
 	type Shared,
 	state,
+	usernameInput,
 } from "./shared.js";
 import { PURPOSE } from "./state.js";
 import { SIGN_IN_COMPLETE_PATH } from "./two-factor.js";
@@ -38,41 +39,76 @@ export const signInEndpoints = (shared: Shared) => {
 			"/opaque/sign-in/challenge",
 			{
 				method: "POST",
-				body: z.object({
-					email: emailAddress,
-					loginRequest,
-				}),
+				// The undefined slots make a body carrying both fail both branches.
+				body: z.union([
+					z.object({
+						email: emailAddress,
+						username: z.undefined().optional(),
+						loginRequest,
+					}),
+					z.object({
+						username: usernameInput,
+						email: z.undefined().optional(),
+						loginRequest,
+					}),
+				]),
 				metadata: {
 					isAction: false,
 					openapi: {
 						description:
-							"Start OPAQUE login. Always returns a well-formed challenge, whether or not the account exists.",
+							"Start OPAQUE login by email, or by username with Better Auth's username plugin. Always returns a well-formed challenge, whether or not the account exists.",
 					},
 				},
 			},
 			async (ctx) => {
 				const started = performance.now();
 				try {
-					const email = normalizeEmail(ctx.body.email);
-					const found = await ctx.context.internalAdapter.findUserByEmail(
-						email,
-					);
+					const { body } = ctx;
+					let user: User | null;
+					let login: { email: string } | { username: string };
+					if (body.username !== undefined) {
+						// A configuration fact, the same for every username.
+						if (!shared.usernames) {
+							throw APIError.from(
+								"BAD_REQUEST",
+								OPAQUE_ERROR_CODES.USERNAME_UNSUPPORTED,
+							);
+						}
+						const username = await shared.usernames.normalize(body.username);
+						// The query the username plugin's own sign-in makes.
+						user = await ctx.context.adapter.findOne<User>({
+							model: "user",
+							where: [{ field: "username", value: username }],
+						});
+						login = { username };
+					} else {
+						const email = normalizeEmail(body.email);
+						user =
+							(await ctx.context.internalAdapter.findUserByEmail(email))
+								?.user ?? null;
+						login = { email };
+					}
 					// A random id on the missing branch keeps the query count the same.
 					const account = await findOpaqueAccount(
 						ctx,
-						found?.user.id ?? generateId(),
+						user?.id ?? generateId(),
 					);
 					const record = account?.registrationRecord ?? null;
 					// A null record makes the library simulate a registered user; the
-					// fake id keeps repeated attempts for one email consistent. A 2.x
-					// record needs the email as sent, so not the normalised one.
+					// fake id keeps repeated attempts for one login consistent. A 2.x
+					// record needs the email as sent, so not the normalised one; by
+					// username there is none, so the stored one, as change-password uses.
 					const identity: LoginIdentity =
-						account && record
-							? await loginIdentity(account, record, ctx.body.email)
+						user && account && record
+							? await loginIdentity(
+									account,
+									record,
+									body.email ?? user.email,
+								)
 							: {
 									credentialId: await fakeCredentialId(
 										shared.configuredSetup,
-										email,
+										login,
 									),
 								};
 
@@ -84,7 +120,8 @@ export const signInEndpoints = (shared: Shared) => {
 					const encrypted = await issueState(ctx, {
 						purpose: PURPOSE.signIn,
 						serverLoginState,
-						userId: found?.user.id ?? null,
+						userId: user?.id ?? null,
+						byUsername: body.username !== undefined,
 						...identity,
 					});
 					return { challenge: loginResponse, state: encrypted };
@@ -114,10 +151,13 @@ export const signInEndpoints = (shared: Shared) => {
 			},
 			async (ctx) => {
 				const decoded = await consumeState(ctx, ctx.body.state, PURPOSE.signIn);
+				const failed = decoded.byUsername
+					? OPAQUE_ERROR_CODES.INVALID_USERNAME_OR_PASSWORD
+					: OPAQUE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD;
 				const sessionKey = finishLogin(
 					ctx.body.loginResult,
 					decoded.serverLoginState,
-					OPAQUE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD,
+					failed,
 				);
 				// A proof can only verify against a real record, so userId is set
 				// here in practice; the check keeps the fake path airtight.
@@ -129,10 +169,7 @@ export const signInEndpoints = (shared: Shared) => {
 					: undefined;
 				if (!user || !(await matchesLoginIdentity(account, decoded))) {
 					// Also covers a challenge minted before a password change.
-					throw APIError.from(
-						"UNAUTHORIZED",
-						OPAQUE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD,
-					);
+					throw APIError.from("UNAUTHORIZED", failed);
 				}
 
 				if (shared.requireVerification && !user.emailVerified) {

@@ -14,6 +14,10 @@ export const password = "supersecurepassword";
 export const uniqueEmail = (prefix: string) =>
 	`${prefix}-${crypto.randomUUID()}@untraceable.dev`;
 
+// Within the username plugin's default 30 characters.
+export const uniqueUsername = (prefix: string) =>
+	`${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+
 // On the in-memory test database nothing yields between reading and deleting
 // a verification row, so a non-atomic consume would never visibly race.
 // Stalling each delete lets every concurrent request read the row first.

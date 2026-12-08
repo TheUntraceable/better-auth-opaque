@@ -20,6 +20,7 @@ import {
 	stateIdentifier,
 } from "./state.js";
 import { type AfterHook, twoFactorSignInHooks } from "./two-factor.js";
+import { type Usernames, usernameSupport } from "./username.js";
 
 // Sizes produced by @serenity-kit/opaque (ristretto255, fixed-size outputs,
 // the same in 0.9 and 1.x), expressed in unpadded base64url characters.
@@ -32,12 +33,16 @@ const MAX_STATE_CHARS = 4096;
 // The longest address SMTP can carry (RFC 5321). It also keeps every
 // handshake state within its fixed padded size.
 const MAX_EMAIL_LENGTH = 254;
+// Far above the username plugin's default limit of 30; it only bounds the
+// request, since a username never enters the handshake state.
+const MAX_USERNAME_LENGTH = 256;
 const DEFAULT_CHALLENGE_EXPIRES_IN = 120;
 
 const base64url = (chars: number) =>
 	z.string().length(chars).regex(BASE64URL_RE);
 
 export const emailAddress = z.email().max(MAX_EMAIL_LENGTH);
+export const usernameInput = z.string().min(1).max(MAX_USERNAME_LENGTH);
 export const registrationRequest = base64url(REGISTRATION_REQUEST_CHARS);
 export const registrationRecord = base64url(REGISTRATION_RECORD_CHARS);
 export const loginRequest = base64url(LOGIN_REQUEST_CHARS);
@@ -130,6 +135,8 @@ export const createShared = (options: OpaqueOptions) => {
 		requireVerification: false,
 		signUpDisabled: false,
 		twoFactorUnsupported: false,
+		usernames: null as Usernames | null,
+		usernamesUnsupported: false,
 		// The plugin's `hooks.after`: only init knows the other plugins.
 		afterHooks: [] as AfterHook[],
 
@@ -164,6 +171,15 @@ export const createShared = (options: OpaqueOptions) => {
 				options.disableSignUp ??
 				ctx.options.emailAndPassword?.disableSignUp ??
 				false;
+
+			const usernames = usernameSupport(ctx);
+			shared.usernames = usernames.usernames;
+			shared.usernamesUnsupported = usernames.unsupported;
+			if (usernames.unsupported) {
+				ctx.logger.warn(
+					"[better-auth-opaque] The username plugin is installed but the parts of it this plugin relies on were not found, so OPAQUE sign-up with a username and sign-in by username are refused. Please report this with your better-auth version.",
+				);
+			}
 
 			const twoFactor = twoFactorSignInHooks(ctx);
 			shared.afterHooks.splice(0, shared.afterHooks.length, ...twoFactor.hooks);

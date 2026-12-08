@@ -14,6 +14,7 @@ With OPAQUE the password never leaves the device. The server stores a per-user r
 * **Export key.** Every sign-up, sign-in, password change, set, reset and verify gives the client a 64-byte secret derived from the password, stable until the password is changed, set or reset, even to the same value. Use it to unlock client-side encrypted data.
 * **Session key.** Each sign-in also yields a fresh key that both sides derive. The server never stores its copy; the `onSessionKey` option is the only way to use it there.
 * **Complete password lifecycle.** Sign up, sign in, change password, set a password on a social-login account, email-based password reset, and re-verifying a signed-in user's password, all OPAQUE-native.
+* **Usernames.** With Better Auth's `username` plugin, sign up with a username and sign in with it or the email, with the same guarantees.
 * **Server key pinning.** The client can pin the server's OPAQUE public key and refuse a swapped key or a man-in-the-middle.
 * **Enumeration resistant by design.** Unknown emails get a real challenge computed under a deterministic fake record, the same query count, and the same response shape (see [Security](#security)).
 * **Plays by Better Auth's rules.** Email verification, `rememberMe`, session refresh signals, rate limits, error codes, additional user fields, `auth.api.*` access and the test utilities all work.
@@ -120,7 +121,7 @@ const { data, error } = await authClient.signUp.opaque({
     email,
     password,
     name: "Ada",
-    // image, callbackURL and any user.additionalFields are accepted too
+    // image, callbackURL, user.additionalFields and the username plugin's username/displayUsername too
 });
 // data.status      -> true (also when the email already exists; see Security)
 // data.token       -> null unless insecureCreateSessionOnRegister is on and email verification is not required
@@ -137,7 +138,8 @@ const { data, error } = await authClient.signIn.opaque({
     password,
     rememberMe: false, // optional, session-only cookie like signIn.email
 });
-if (error?.code === "INVALID_EMAIL_OR_PASSWORD") { /* wrong password or no account */ }
+// With Better Auth's username plugin: signIn.opaque({ username, password }) instead
+if (error?.code === "INVALID_EMAIL_OR_PASSWORD") { /* wrong password or no account; INVALID_USERNAME_OR_PASSWORD by username */ }
 if (error?.code === "EMAIL_NOT_VERIFIED") { /* requireEmailVerification is on */ }
 // data.token, data.user   -> as signIn.email, but data.redirect is always false and there is no data.url
 // data.exportKey          -> same value signUp.opaque returned, until the password changes
@@ -236,7 +238,7 @@ Two rules follow from this:
 
 **Account enumeration.** The sign-in challenge for an unknown email is computed under a fake record with a deterministic credential id, performs the same database queries as the real path, and returns a response of identical shape and size. Sign-up and reset-password requests respond identically for known and unknown emails. The exception is an additional user field with a database `unique` constraint: the insert fails only for new emails, so sign-up completion tells them apart; keep such fields out of sign-up or set them after sign-in. This only holds if the rest of your configuration does too: Better Auth's own `/sign-up/email` reveals existing emails by default, so either keep `emailAndPassword` disabled or configure it to respond generically. Debug logs never include the email or whether it exists.
 
-**Timing.** On the sign-in challenge, the matched-work design keeps the real and fake-record branches within tens of microseconds of each other, well under network jitter, which is the same approach Better Auth core takes for `/sign-in/email`. Sign-up completion and reset request have no fake branch: for a new email or a known account they do extra database writes, sub-millisecond on a local database and more on a networked one. To hide that, set `timingSafeResponseMs` to pad the sign-in challenge, sign-up completion and reset request to a floor of roughly 2 to 3 times your p99 handler time. It is a backstop, not constant time: a request that overruns the floor leaks its real duration.
+**Timing.** The sign-in challenge does matched work for real and unknown accounts; sign-up completion and the reset request do not, and `timingSafeResponseMs` pads them. See the [reference](docs/reference.md#security-notes).
 
 **Handshake state.** The state blob handed to the client between the two steps is encrypted with the Better Auth secret, padded to a fixed size, bound to its purpose (sign-in state cannot complete a password change), expires after `challengeExpiresIn` seconds, and can be completed exactly once. Consumption is atomic (Better Auth's `consumeVerificationValue`), so concurrent requests carrying the same state, or the same reset token, cannot both succeed. A challenge minted before a password change cannot complete after it.
 

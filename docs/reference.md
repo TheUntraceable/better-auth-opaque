@@ -12,7 +12,7 @@
 | `onSessionKey` | none | `({ user, session, sessionKey }, ctx)`, called after a successful sign-in with the server's copy of the session key, the same value the client returns as `sessionKey`. The plugin never stores the key, so this is the only server-side access to it. Not called by the other flows. |
 | `requireEmailVerification` | `emailAndPassword.requireEmailVerification` | Block sign-in until the email is verified. Verification emails are sent on sign-up when `emailVerification.sendOnSignUp` is true, or is unset and verification is required, and on a blocked sign-in when `emailVerification.sendOnSignIn` is true. |
 | `challengeExpiresIn` | `120` | Seconds a challenge stays valid between the two steps. Each one can be completed exactly once. |
-| `timingSafeResponseMs` | off | Minimum response time for the three endpoints whose work depends on whether an account exists. See [Security](../README.md#security). |
+| `timingSafeResponseMs` | off | Minimum response time for the three endpoints whose work depends on whether an account exists. See [Security notes](#security-notes). |
 | `rateLimit` | see [Endpoints](#endpoints) | `{ window, max }` applied to every `/opaque/*` endpoint in place of the defaults. |
 | `disableSignUp` | `emailAndPassword.disableSignUp` | Refuse OPAQUE sign-up with `SIGN_UP_DISABLED`. Closing core's sign-up closes this one too; pass `false` to keep OPAQUE sign-up open while core's is closed. |
 | `insecureCreateSessionOnRegister` | `false` | Issue a session straight from sign-up. Makes sign-up an account-existence oracle. Ignored while email verification is required, like core's `autoSignIn`. |
@@ -60,6 +60,8 @@ All endpoints live under `/api/auth/opaque/` and are rate limited per IP and pat
 
 A fresh session is one created less than `session.freshAge` seconds ago (Better Auth's `freshSessionMiddleware`, default one day); an older one gets 403 `SESSION_NOT_FRESH`.
 
+`/opaque/sign-in/challenge` takes exactly one of `email` and `username`; the latter needs Better Auth's `username` plugin.
+
 `/opaque/sign-in/complete` returns `{ redirect: false, token, user }` and never a redirect, even with a `callbackURL`, which only feeds the link in a verification email.
 
 The `state` value each challenge returns is an encrypted, purpose-bound, single-use blob. The complete step must present it within `challengeExpiresIn` seconds. Each challenge also writes one row to Better Auth's `verification` table, which the complete step consumes; every challenge first deletes expired `verification` rows (unless `verification.disableCleanup` is set), so rows left by abandoned challenges do not accumulate.
@@ -71,6 +73,8 @@ Every failure from the plugin carries a `code`. The plugin's codes are available
 | Code | Status | Meaning |
 | :-- | :-- | :-- |
 | `INVALID_EMAIL_OR_PASSWORD` | 401 | Wrong password, or no account with that email. Usually *client*: a wrong password never reaches the server. |
+| `INVALID_USERNAME_OR_PASSWORD` | 401 | As `INVALID_EMAIL_OR_PASSWORD`, for a sign-in by username. |
+| `USERNAME_UNSUPPORTED` | 400 | A sign-in by username without Better Auth's `username` plugin. If the plugin is installed but this plugin could not find the parts of it that it uses (it warns at startup), also a sign-up with a `username` or `displayUsername`. |
 | `INVALID_PASSWORD` | 401 | Wrong current password during a change or a verify. Usually *client*, like the above. |
 | `PASSWORD_TOO_SHORT` | 400 | *Client*: a new password is shorter than `minPasswordLength`. No request is sent. |
 | `INVALID_LOGIN_STATE` | 400 | The challenge expired, was already used, or belongs to another flow. Start over. A change- or verify-password challenge also fails this way once the password has changed since it was issued. |
@@ -91,7 +95,7 @@ Every failure from the plugin carries a `code`. The plugin's codes are available
 | `REQUEST_FAILED` | 500 | *Client*: a server reply arrived without the data the step needs. |
 | `CHALLENGE_FAILED` | | Still defined for compatibility; no longer produced. |
 
-Failures from Better Auth itself carry core's codes, such as `SESSION_NOT_FRESH`. A rate-limited request gets a 429 with a message and no code.
+Failures from Better Auth itself carry core's codes, such as `SESSION_NOT_FRESH`, and a rejected username at sign-up carries the username plugin's own. A rate-limited request gets a 429 with a message and no code.
 
 ## Security notes
 
@@ -100,6 +104,10 @@ These add to the [Security](../README.md#security) section of the README.
 **2.x accounts and enumeration.** The challenge for an account still on a 2.x record depends on the casing of the typed email, while an unknown email and a 3.x account answer the same in any casing. Two challenges with the same login request can therefore tell a 2.x account apart until its password is changed or reset.
 
 **Server keys from 0.9.** 2.x and the 3.0.0 pre-releases used `@serenity-kit/opaque` 0.9, whose server setup holds the OPRF seed, the server's private key and the private key of a fake client that answers for unknown emails. 1.x keeps that fake client's public key instead and cannot read most 0.9 setups. When the configured value does not parse, the plugin derives the fake client's public key from it at startup and uses the result in memory only; the configured value is never rewritten, so moving back to a 0.9-based release keeps working too. The OPRF seed and server key carry over as they are, so every record, export key and the server public key stay the same. About one 0.9 setup in eight already parses as a 1.x one and is used as given. Its last 32 bytes then serve as the fake client's public key: a point whose private key nobody knows, which works just as well, because that key only feeds the server's side of the key exchange for unknown emails and never appears in a response. The identifier for an unknown email is derived from the configured value, not the converted one, so an unknown email gets the same OPRF evaluation before and after the upgrade, as a registered one does.
+
+**Timing.** On the sign-in challenge, the matched-work design keeps the real and fake-record branches within tens of microseconds of each other, well under network jitter, which is the same approach Better Auth core takes for `/sign-in/email`. Sign-up completion and reset request have no fake branch: for a new email or a known account they do extra database writes, sub-millisecond on a local database and more on a networked one. To hide that, set `timingSafeResponseMs` to pad the sign-in challenge, sign-up completion and reset request to a floor of roughly 2 to 3 times your p99 handler time. It is a backstop, not constant time: a request that overruns the floor leaks its real duration.
+
+**Usernames.** With Better Auth's `username` plugin, `/opaque/sign-up/complete` checks `username` and `displayUsername` with that plugin's own normalisation, format and uniqueness rules before it looks up the email, so a taken or invalid username gets the same 400 and code (`USERNAME_IS_ALREADY_TAKEN`, `INVALID_USERNAME`, ...) whether or not the email is registered. Like `signUp.email`, a display name that is a valid username becomes the username, and the username as typed becomes the display name. Sign-in by username looks the user up by the normalised username and is then the email path: an unknown username, or one whose account has no OPAQUE record, is answered under a fake record whose credential id is derived from the normalised username and the server setup, in a namespace of its own so it never matches the one for an email spelled the same; the query count is the same either way. Unlike the username plugin's `signIn.username`, a malformed username is not rejected with 422 but answered as unknown. The plugin's checks for a new account also run again in its database hook; that hook sees the already-normalised username, so a custom validator that accepts a username as typed but rejects its normalised form would still fail only for new emails.
 
 **Verify password.** `opaque.verifyPassword` changes nothing: no new session, no revocation, no `onSessionKey` call and no second factor. Better Auth's session middleware still reads the session as on any authenticated request, which extends it once `session.updateAge` has passed. A wrong password is usually decided on the client, so the server learns only of successes: to gate a server-side action on the password, rely on `/opaque/verify-password/complete` succeeding (for example from an `after` hook on that path), never on the client reporting it.
 
