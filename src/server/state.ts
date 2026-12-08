@@ -13,6 +13,7 @@ export const PURPOSE = {
 	changePassword: "change-password",
 	setPassword: "set-password",
 	resetPassword: "reset-password",
+	verifyPassword: "verify-password",
 } as const;
 
 export type Purpose = (typeof PURPOSE)[keyof typeof PURPOSE];
@@ -29,6 +30,11 @@ export type StatePayload =
 			serverLoginState: string;
 			userId: string;
 			newCredentialId: string;
+	  })
+	| (LoginIdentity & {
+			purpose: typeof PURPOSE.verifyPassword;
+			serverLoginState: string;
+			userId: string;
 	  })
 	| {
 			purpose: typeof PURPOSE.setPassword;

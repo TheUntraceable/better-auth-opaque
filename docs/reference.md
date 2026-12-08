@@ -19,12 +19,23 @@
 
 `onExistingUserSignUp`, `onSessionKey`, `sendResetPassword` and Better Auth's `sendVerificationEmail` never change the response: an error they throw is logged.
 
-The client plugin, `opaqueClient(options)`, takes two:
+The client plugin, `opaqueClient(options)`, takes three:
 
 | Option | Default | Purpose |
 | :-- | :-- | :-- |
 | `serverPublicKey` | none | Pins the server's OPAQUE public key; a handshake with any other key fails with `SERVER_KEY_MISMATCH`. |
 | `minPasswordLength` | `8` | Shortest password accepted when one is set (sign-up, change, set, reset). The server never sees the password, so this is the only length rule there is, and only as strong as the client that runs it. |
+| `keyStretching` | `"memory-constrained"` | How the client stretches the password with Argon2id before every handshake: `"memory-constrained"`, `"rfc-recommended"` (RFC 9807's parameters; much slower and memory-hungry), or `{ "argon2id-custom": { iterations, memory, parallelism } }`. **Every registration record is derived under this setting, so it must be identical on every client of the app, and changing it after users have registered locks them out until they reset their password.** Leaving it unset behaves exactly as earlier releases did. |
+
+## Client actions
+
+Every action except `requestPasswordReset` makes two requests but behaves as one call:
+
+* Transport options such as `headers` go on every request, and so does a header set in `onRequest`.
+* `onRequest` fires once. `onResponse`, `onSuccess` and `onError` fire once with the final outcome, so a wrong password fires `onError`, never `onSuccess`. For failures decided on the client (wrong password, pinned-key mismatch, `REQUEST_FAILED`) they receive a stand-in `Response` carrying the error status. A response returned from `onResponse` is ignored.
+* Hooks set globally in `createAuthClient({ fetchOptions })` still fire per request, because Better Auth installs them as a fetch plugin: a wrong-password sign-in reaches them as a successful challenge.
+* With `throw: true` (per call, in the first argument's `fetchOptions`, or global) a failure throws `OpaqueFetchError`, exported from `better-auth-opaque/client` and the root. It has the same shape as better-fetch's `BetterFetchError` (`status`, `statusText`, `error`) but is not an instance of it. Success still returns `{ data, error: null }`, whereas core actions return the bare data under `throw: true`.
+
 
 ## Endpoints
 
@@ -38,6 +49,8 @@ All endpoints live under `/api/auth/opaque/` and are rate limited per IP and pat
 | Sign in | `POST` | `/opaque/sign-in/complete` | none |
 | Change password | `POST` | `/opaque/change-password/challenge` | fresh session |
 | Change password | `POST` | `/opaque/change-password/complete` | fresh session |
+| Verify password | `POST` | `/opaque/verify-password/challenge` | session, any age |
+| Verify password | `POST` | `/opaque/verify-password/complete` | session, any age |
 | Set password | `POST` | `/opaque/set-password/challenge` | fresh session |
 | Set password | `POST` | `/opaque/set-password/complete` | fresh session |
 | Reset password | `POST` | `/opaque/reset-password/request` | none |
@@ -58,9 +71,9 @@ Every failure from the plugin carries a `code`. The plugin's codes are available
 | Code | Status | Meaning |
 | :-- | :-- | :-- |
 | `INVALID_EMAIL_OR_PASSWORD` | 401 | Wrong password, or no account with that email. Usually *client*: a wrong password never reaches the server. |
-| `INVALID_PASSWORD` | 401 | Wrong current password during a change. Usually *client*, like the above. |
+| `INVALID_PASSWORD` | 401 | Wrong current password during a change or a verify. Usually *client*, like the above. |
 | `PASSWORD_TOO_SHORT` | 400 | *Client*: a new password is shorter than `minPasswordLength`. No request is sent. |
-| `INVALID_LOGIN_STATE` | 400 | The challenge expired, was already used, or belongs to another flow. Start over. A change-password challenge also fails this way once the password has changed since it was issued. |
+| `INVALID_LOGIN_STATE` | 400 | The challenge expired, was already used, or belongs to another flow. Start over. A change- or verify-password challenge also fails this way once the password has changed since it was issued. |
 | `INVALID_REGISTRATION_RECORD` | 400 | The client sent a record the server could not use. |
 | `INVALID_REQUEST` | 400 | A registration or login request had the right size but did not decode as an OPAQUE message. Answered the same whether or not the email exists. |
 | `INVALID_TOKEN` | 400 | Reset token unknown, expired, already used, or issued before the password was last changed, set or reset. |
@@ -68,7 +81,7 @@ Every failure from the plugin carries a `code`. The plugin's codes are available
 | `SIGN_UP_DISABLED` | 400 | Sign-up is closed by `disableSignUp`. |
 | `TWO_FACTOR_UNSUPPORTED` | 403 | The user has two-factor enabled but the plugin could not find the `twoFactor` plugin's sign-in hook, so it refused the sign-in instead of skipping the second factor. |
 | `EMAIL_MISMATCH` | 400 | Sign-up complete sent a different email from its challenge. |
-| `USER_MISMATCH` | 401 | Change or set password completed with a challenge issued to another user, or the user no longer exists. |
+| `USER_MISMATCH` | 401 | Change, set or verify password completed with a challenge issued to another user, or the user no longer exists. |
 | `NO_OPAQUE_ACCOUNT` | 400 | The signed-in user has no OPAQUE password. Use `setPassword`. |
 | `OPAQUE_ACCOUNT_EXISTS` | 400 | `setPassword` on an account that already has one. Use `changePassword`. |
 | `RESET_PASSWORD_NOT_CONFIGURED` | 400 | `sendResetPassword` is missing from the plugin options. |
@@ -87,6 +100,8 @@ These add to the [Security](../README.md#security) section of the README.
 **2.x accounts and enumeration.** The challenge for an account still on a 2.x record depends on the casing of the typed email, while an unknown email and a 3.x account answer the same in any casing. Two challenges with the same login request can therefore tell a 2.x account apart until its password is changed or reset.
 
 **Server keys from 0.9.** 2.x and the 3.0.0 pre-releases used `@serenity-kit/opaque` 0.9, whose server setup holds the OPRF seed, the server's private key and the private key of a fake client that answers for unknown emails. 1.x keeps that fake client's public key instead and cannot read most 0.9 setups. When the configured value does not parse, the plugin derives the fake client's public key from it at startup and uses the result in memory only; the configured value is never rewritten, so moving back to a 0.9-based release keeps working too. The OPRF seed and server key carry over as they are, so every record, export key and the server public key stay the same. About one 0.9 setup in eight already parses as a 1.x one and is used as given. Its last 32 bytes then serve as the fake client's public key: a point whose private key nobody knows, which works just as well, because that key only feeds the server's side of the key exchange for unknown emails and never appears in a response. The identifier for an unknown email is derived from the configured value, not the converted one, so an unknown email gets the same OPRF evaluation before and after the upgrade, as a registered one does.
+
+**Verify password.** `opaque.verifyPassword` changes nothing: no new session, no revocation, no `onSessionKey` call and no second factor. Better Auth's session middleware still reads the session as on any authenticated request, which extends it once `session.updateAge` has passed. A wrong password is usually decided on the client, so the server learns only of successes: to gate a server-side action on the password, rely on `/opaque/verify-password/complete` succeeding (for example from an `after` hook on that path), never on the client reporting it.
 
 **Reset links.** The emailed link starts with Better Auth's base URL. Set `baseURL` (or `BETTER_AUTH_URL`): without it Better Auth takes the host from each request, so a request sent with another `Host` header gets the victim a link to that host. Changing, setting or resetting a password ends every reset token issued before it.
 

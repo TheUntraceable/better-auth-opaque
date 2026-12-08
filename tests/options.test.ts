@@ -160,6 +160,7 @@ describe("opaque: rate limits", () => {
 		"change-password",
 		"set-password",
 		"reset-password",
+		"verify-password",
 	];
 
 	test("are tighter for the reset request and every challenge", () => {
@@ -183,6 +184,17 @@ describe("opaque: rate limits", () => {
 			max: 5,
 		});
 		expect(ruleFor(plugin, "/sign-in/email")).toBeUndefined();
+	});
+
+	test("cover every endpoint the plugin serves", () => {
+		const plugin = opaque();
+		const paths = Object.values(plugin.endpoints).map((e) => e.path);
+		expect(paths).toContain("/opaque/verify-password/challenge");
+		for (const path of paths) {
+			expect(ruleFor(plugin, path)?.max, path).toBe(
+				path.endsWith("/challenge") || path.endsWith("/request") ? 3 : 5,
+			);
+		}
 	});
 
 	test("the rateLimit option replaces every default", () => {

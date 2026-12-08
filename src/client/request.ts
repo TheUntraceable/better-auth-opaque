@@ -94,8 +94,18 @@ export const createRequester = (
 	{
 		serverPublicKey,
 		minPasswordLength = DEFAULT_MIN_PASSWORD_LENGTH,
+		keyStretching,
 	}: OpaqueClientOptions,
 ) => {
+	// Every action finishes its handshakes through these two, so none can
+	// stretch the password differently from the others.
+	const finishLogin = (
+		params: Omit<client.FinishLoginParams, "keyStretching">,
+	) => client.finishLogin({ ...params, keyStretching });
+	const finishRegistration = (
+		params: Omit<client.FinishRegistrationParams, "keyStretching">,
+	) => client.finishRegistration({ ...params, keyStretching });
+
 	const serverKeyMismatch = (serverStaticPublicKey: string) =>
 		serverPublicKey !== undefined && serverPublicKey !== serverStaticPublicKey;
 
@@ -217,7 +227,7 @@ export const createRequester = (
 		const challenge = await getChallenge(registrationRequest);
 		if (challenge.error) return challenge;
 		const { registrationRecord, exportKey, serverStaticPublicKey } =
-			client.finishRegistration({
+			finishRegistration({
 				clientRegistrationState,
 				password,
 				registrationResponse: challenge.data.challenge,
@@ -236,7 +246,14 @@ export const createRequester = (
 		};
 	};
 
-	return { run, register, serverKeyMismatch, passwordTooShort };
+	return {
+		run,
+		register,
+		finishLogin,
+		finishRegistration,
+		serverKeyMismatch,
+		passwordTooShort,
+	};
 };
 
 export type Requester = ReturnType<typeof createRequester>;

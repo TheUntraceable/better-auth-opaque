@@ -1,3 +1,4 @@
+import type { client } from "@serenity-kit/opaque";
 import type { ClientFetchOption } from "better-auth";
 
 export interface OpaqueClientError {
@@ -60,4 +61,15 @@ export interface OpaqueClientOptions {
 	 * `minPasswordLength`.
 	 */
 	minPasswordLength?: number | undefined;
+
+	/**
+	 * How the client stretches the password with Argon2id before the
+	 * handshake: `"memory-constrained"` (the default), `"rfc-recommended"`,
+	 * or `{ "argon2id-custom": { iterations, memory, parallelism } }`.
+	 *
+	 * Every registration record is derived under this setting, so it must be
+	 * identical on every client of the app, and changing it once users have
+	 * registered locks them out until they reset their password.
+	 */
+	keyStretching?: client.FinishLoginParams["keyStretching"];
 }

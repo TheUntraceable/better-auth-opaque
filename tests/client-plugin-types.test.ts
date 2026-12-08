@@ -61,6 +61,24 @@ type Data<F extends (...args: never[]) => Promise<{ data: unknown }>> =
 
 type SignInData = Data<typeof authClient.signIn.opaque>;
 type ChangePasswordData = Data<typeof authClient.opaque.changePassword>;
+type VerifyPasswordData = Data<typeof authClient.opaque.verifyPassword>;
+type _VerifyPasswordKeys = Expect<
+	StringKeys<VerifyPasswordData, "exportKey" | "serverPublicKey">
+>;
+const _verifyStatus: VerifyPasswordData["status"] = true;
+
+// Every preset and custom Argon2id parameters, as the library accepts them.
+const _keyStretching = [
+	opaqueClient({ keyStretching: "memory-constrained" }),
+	opaqueClient({ keyStretching: "rfc-recommended" }),
+	opaqueClient({
+		keyStretching: {
+			"argon2id-custom": { iterations: 1, memory: 1024, parallelism: 1 },
+		},
+	}),
+	// @ts-expect-error not a preset the library knows
+	opaqueClient({ keyStretching: "fast" }),
+];
 type _SignInKeys = Expect<
 	StringKeys<SignInData, "exportKey" | "sessionKey" | "serverPublicKey">
 >;
@@ -115,6 +133,7 @@ describe("opaqueClient typing", () => {
 		expect(typeof authClient.signIn.opaque).toBe("function");
 		expect(typeof authClient.opaque.changePassword).toBe("function");
 		expect(typeof authClient.opaque.setPassword).toBe("function");
+		expect(typeof authClient.opaque.verifyPassword).toBe("function");
 		expect(typeof authClient.opaque.requestPasswordReset).toBe("function");
 		expect(typeof authClient.opaque.resetPassword).toBe("function");
 	});

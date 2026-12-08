@@ -11,9 +11,9 @@ With OPAQUE the password never leaves the device. The server stores a per-user r
 ## Features
 
 * **The password never leaves the device.** The server never sees, stores or hashes the password.
-* **Export key.** Every sign-up, sign-in, password change, set and reset gives the client a 64-byte secret derived from the password, stable until the password is changed, set or reset, even to the same value. Use it to unlock client-side encrypted data.
+* **Export key.** Every sign-up, sign-in, password change, set, reset and verify gives the client a 64-byte secret derived from the password, stable until the password is changed, set or reset, even to the same value. Use it to unlock client-side encrypted data.
 * **Session key.** Each sign-in also yields a fresh key that both sides derive. The server never stores its copy; the `onSessionKey` option is the only way to use it there.
-* **Complete password lifecycle.** Sign up, sign in, change password, set a password on a social-login account, and email-based password reset, all OPAQUE-native.
+* **Complete password lifecycle.** Sign up, sign in, change password, set a password on a social-login account, email-based password reset, and re-verifying a signed-in user's password, all OPAQUE-native.
 * **Server key pinning.** The client can pin the server's OPAQUE public key and refuse a swapped key or a man-in-the-middle.
 * **Enumeration resistant by design.** Unknown emails get a real challenge computed under a deterministic fake record, the same query count, and the same response shape (see [Security](#security)).
 * **Plays by Better Auth's rules.** Email verification, `rememberMe`, session refresh signals, rate limits, error codes, additional user fields, `auth.api.*` access and the test utilities all work.
@@ -101,18 +101,15 @@ export const authClient = createAuthClient({
 });
 ```
 
+`keyStretching` sets the Argon2id cost of stretching the password on the client (default `"memory-constrained"`). It must be the same on every client of your app, and changing it after users have registered locks them out until they reset; see the [reference](docs/reference.md#options).
+
 Browser code should import from `better-auth-opaque/client`, which contains only client code. The root export also includes the server plugin, so with a bundler that does not tree-shake it pulls server-only modules into the browser bundle. `better-auth-opaque/server` exposes only the server plugin.
 
 ## Usage
 
 Every action returns `{ data, error }` like the rest of the Better Auth client and refreshes `useSession` when the session changes. Each accepts `fetchOptions` (anything `$fetch` accepts except `method` and `body`) inside its first argument, as core actions do, or as a second argument; where both set the same option, the first argument's wins.
 
-Every action except `requestPasswordReset` makes two requests but behaves as one call:
-
-* Transport options such as `headers` go on every request, and so does a header set in `onRequest`.
-* `onRequest` fires once. `onResponse`, `onSuccess` and `onError` fire once with the final outcome, so a wrong password fires `onError`, never `onSuccess`. For failures decided on the client (wrong password, pinned-key mismatch, `REQUEST_FAILED`) they receive a stand-in `Response` carrying the error status. A response returned from `onResponse` is ignored.
-* Hooks set globally in `createAuthClient({ fetchOptions })` still fire per request, because Better Auth installs them as a fetch plugin: a wrong-password sign-in reaches them as a successful challenge.
-* With `throw: true` (per call, in the first argument's `fetchOptions`, or global) a failure throws `OpaqueFetchError`, exported from `better-auth-opaque/client` and the root. It has the same shape as better-fetch's `BetterFetchError` (`status`, `statusText`, `error`) but is not an instance of it. Success still returns `{ data, error: null }`, whereas core actions return the bare data under `throw: true`.
+Every action except `requestPasswordReset` makes two requests but behaves as one call: hooks fire once with the final outcome, and `throw: true` throws `OpaqueFetchError`. See [Client actions](docs/reference.md#client-actions) for the details.
 
 Every action except `requestPasswordReset` also returns `serverPublicKey`.
 
@@ -177,6 +174,17 @@ const { data, error } = await authClient.opaque.setPassword({ password });
 ```
 
 Also requires a fresh session.
+
+### Verify the password of a signed-in user
+
+```typescript
+// Before showing recovery codes, or to get the export key back on this device
+const { data, error } = await authClient.opaque.verifyPassword({ password });
+if (error?.code === "INVALID_PASSWORD") { /* wrong password */ }
+// data.exportKey -> same value signIn.opaque returns
+```
+
+Works on a session of any age and changes nothing about it.
 
 ### Reset a forgotten password
 

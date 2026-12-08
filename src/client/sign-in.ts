@@ -8,7 +8,11 @@ type SignInData = Reply<"/opaque/sign-in/complete"> & {
 	serverPublicKey: string;
 };
 
-export const signInActions = ({ run, serverKeyMismatch }: Requester) => ({
+export const signInActions = ({
+	run,
+	finishLogin,
+	serverKeyMismatch,
+}: Requester) => ({
 	/**
 	 * Log in with OPAQUE. On success returns the session token and
 	 * user like `signIn.email`, plus:
@@ -45,7 +49,7 @@ export const signInActions = ({ run, serverKeyMismatch }: Requester) => ({
 					loginRequest: startLoginRequest,
 				});
 				if (challenge.error) return challenge;
-				const login = client.finishLogin({
+				const login = finishLogin({
 					clientLoginState,
 					loginResponse: challenge.data.challenge,
 					password,

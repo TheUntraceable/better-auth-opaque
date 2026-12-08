@@ -94,6 +94,22 @@ describe("opaque: with the twoFactor plugin", () => {
 		expect(codes.length).toBe(before);
 	});
 
+	test("verifyPassword is not a sign-in, so it never asks for the second factor", async () => {
+		const email = uniqueEmail("two-factor-verify");
+		await t.client.signUp.opaque({ email, name: "Two", password });
+		const device = t.createSessionClient();
+		const signIn = await device.signIn.opaque({ email, password });
+		await enableTwoFactor(t, email);
+
+		const verify = await device.opaque.verifyPassword({ password });
+		expect(verify.error).toBeNull();
+		expect(verify.data).not.toHaveProperty("twoFactorRedirect");
+		expect(verify.data?.exportKey).toBe(signIn.data?.exportKey);
+		expect((await device.getSession()).data?.session.token).toBe(
+			signIn.data?.token,
+		);
+	});
+
 	test("a user without two-factor signs in as usual", async () => {
 		const email = uniqueEmail("one-factor");
 		await t.client.signUp.opaque({ email, name: "One", password });

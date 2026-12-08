@@ -1,4 +1,9 @@
-import { APIError, generateId } from "better-auth";
+import {
+	APIError,
+	type GenericEndpointContext,
+	generateId,
+	type User,
+} from "better-auth";
 import {
 	createAuthEndpoint,
 	freshSessionMiddleware,
@@ -10,6 +15,7 @@ import { OPAQUE_ERROR_CODES } from "../error-codes.js";
 import {
 	assertValidRegistrationRecord,
 	findOpaqueAccount,
+	type LoginIdentity,
 	loginIdentity,
 	matchesLoginIdentity,
 	upsertOpaqueAccount,
@@ -42,6 +48,55 @@ export const passwordEndpoints = (shared: Shared) => {
 		issueSession,
 	} = shared;
 
+	// The login half of change-password, which verify-password runs alone.
+	const startCurrentPasswordLogin = async (
+		ctx: GenericEndpointContext,
+		user: User,
+		startLoginRequest: string,
+	) => {
+		const account = await findOpaqueAccount(ctx, user.id);
+		if (!account?.registrationRecord) {
+			throw APIError.from("BAD_REQUEST", OPAQUE_ERROR_CODES.NO_OPAQUE_ACCOUNT);
+		}
+		// No email in this request, so a 2.x record gets the stored one, as
+		// 2.x itself used; one registered in mixed case needs a reset.
+		const identity = await loginIdentity(
+			account,
+			account.registrationRecord,
+			user.email,
+		);
+		const { loginResponse, serverLoginState } = startLogin({
+			userIdentifier: identity.credentialId,
+			registrationRecord: account.registrationRecord,
+			startLoginRequest,
+		});
+		return { loginResponse, serverLoginState, identity };
+	};
+
+	const finishCurrentPasswordLogin = async (
+		ctx: GenericEndpointContext,
+		user: User,
+		decoded: LoginIdentity & { userId: string; serverLoginState: string },
+		loginResult: string,
+	) => {
+		if (decoded.userId !== user.id) {
+			throw APIError.from("UNAUTHORIZED", OPAQUE_ERROR_CODES.USER_MISMATCH);
+		}
+		const account = await findOpaqueAccount(ctx, user.id);
+		if (!(await matchesLoginIdentity(account, decoded))) {
+			throw APIError.from(
+				"BAD_REQUEST",
+				OPAQUE_ERROR_CODES.INVALID_LOGIN_STATE,
+			);
+		}
+		finishLogin(
+			loginResult,
+			decoded.serverLoginState,
+			OPAQUE_ERROR_CODES.INVALID_PASSWORD,
+		);
+		return account;
+	};
+
 	return {
 		opaqueChangePasswordChallenge: createAuthEndpoint(
 			"/opaque/change-password/challenge",
@@ -63,27 +118,9 @@ export const passwordEndpoints = (shared: Shared) => {
 			},
 			async (ctx) => {
 				const { user } = ctx.context.session;
-				const account = await findOpaqueAccount(ctx, user.id);
-				if (!account?.registrationRecord) {
-					throw APIError.from(
-						"BAD_REQUEST",
-						OPAQUE_ERROR_CODES.NO_OPAQUE_ACCOUNT,
-					);
-				}
-				// No email in this request, so a 2.x record gets the stored one, as
-				// 2.x itself used; one registered in mixed case needs a reset.
-				const identity = await loginIdentity(
-					account,
-					account.registrationRecord,
-					user.email,
-				);
+				const { loginResponse, serverLoginState, identity } =
+					await startCurrentPasswordLogin(ctx, user, ctx.body.loginRequest);
 				const newCredentialId = generateId();
-
-				const { loginResponse, serverLoginState } = startLogin({
-					userIdentifier: identity.credentialId,
-					registrationRecord: account.registrationRecord,
-					startLoginRequest: ctx.body.loginRequest,
-				});
 				const registrationResponse = createRegistrationResponse({
 					userIdentifier: newCredentialId,
 					registrationRequest: ctx.body.registrationRequest,
@@ -130,23 +167,11 @@ export const passwordEndpoints = (shared: Shared) => {
 					ctx.body.state,
 					PURPOSE.changePassword,
 				);
-				if (decoded.userId !== user.id) {
-					throw APIError.from(
-						"UNAUTHORIZED",
-						OPAQUE_ERROR_CODES.USER_MISMATCH,
-					);
-				}
-				const account = await findOpaqueAccount(ctx, user.id);
-				if (!(await matchesLoginIdentity(account, decoded))) {
-					throw APIError.from(
-						"BAD_REQUEST",
-						OPAQUE_ERROR_CODES.INVALID_LOGIN_STATE,
-					);
-				}
-				finishLogin(
+				const account = await finishCurrentPasswordLogin(
+					ctx,
+					user,
+					decoded,
 					ctx.body.loginResult,
-					decoded.serverLoginState,
-					OPAQUE_ERROR_CODES.INVALID_PASSWORD,
 				);
 				assertValidRegistrationRecord(
 					shared.serverSetup,
@@ -168,6 +193,71 @@ export const passwordEndpoints = (shared: Shared) => {
 					? (await issueSession(ctx, user, false)).token
 					: session.token;
 				return { token, user: parseUserOutput(ctx.context.options, user) };
+			},
+		),
+
+		// Deliberately not freshSessionMiddleware: re-proving the password is
+		// what an app asks for once the session is no longer fresh.
+		opaqueVerifyPasswordChallenge: createAuthEndpoint(
+			"/opaque/verify-password/challenge",
+			{
+				method: "POST",
+				requireHeaders: true,
+				body: z.object({ loginRequest }),
+				use: [sensitiveSessionMiddleware],
+				metadata: {
+					isAction: false,
+					openapi: {
+						description:
+							"Start proving the signed-in user's current password with an OPAQUE login.",
+					},
+				},
+			},
+			async (ctx) => {
+				const { loginResponse, serverLoginState, identity } =
+					await startCurrentPasswordLogin(
+						ctx,
+						ctx.context.session.user,
+						ctx.body.loginRequest,
+					);
+				const encrypted = await issueState(ctx, {
+					purpose: PURPOSE.verifyPassword,
+					serverLoginState,
+					userId: ctx.context.session.user.id,
+					...identity,
+				});
+				return { challenge: loginResponse, state: encrypted };
+			},
+		),
+
+		opaqueVerifyPasswordComplete: createAuthEndpoint(
+			"/opaque/verify-password/complete",
+			{
+				method: "POST",
+				requireHeaders: true,
+				body: z.object({ loginResult, state }),
+				use: [sensitiveSessionMiddleware],
+				metadata: {
+					isAction: false,
+					openapi: {
+						description:
+							"Finish proving the current password. Leaves the session as it is.",
+					},
+				},
+			},
+			async (ctx) => {
+				const decoded = await consumeState(
+					ctx,
+					ctx.body.state,
+					PURPOSE.verifyPassword,
+				);
+				await finishCurrentPasswordLogin(
+					ctx,
+					ctx.context.session.user,
+					decoded,
+					ctx.body.loginResult,
+				);
+				return { status: true };
 			},
 		),
 

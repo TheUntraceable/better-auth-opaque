@@ -8,6 +8,11 @@ type ChangePasswordData = Reply<"/opaque/change-password/complete"> & {
 	serverPublicKey: string;
 };
 
+type VerifyPasswordData = Reply<"/opaque/verify-password/complete"> & {
+	exportKey: string;
+	serverPublicKey: string;
+};
+
 type SetPasswordData = Reply<"/opaque/set-password/complete"> & {
 	exportKey: string;
 	serverPublicKey: string;
@@ -16,6 +21,8 @@ type SetPasswordData = Reply<"/opaque/set-password/complete"> & {
 export const passwordActions = ({
 	run,
 	register,
+	finishLogin,
+	finishRegistration,
 	serverKeyMismatch,
 	passwordTooShort,
 }: Requester) => ({
@@ -60,7 +67,7 @@ export const passwordActions = ({
 					registrationRequest,
 				});
 				if (challenge.error) return challenge;
-				const login = client.finishLogin({
+				const login = finishLogin({
 					clientLoginState,
 					loginResponse: challenge.data.loginChallenge,
 					password: currentPassword,
@@ -68,7 +75,7 @@ export const passwordActions = ({
 				if (!login) {
 					return fail("INVALID_PASSWORD", 401, "Unauthorized");
 				}
-				const registration = client.finishRegistration({
+				const registration = finishRegistration({
 					clientRegistrationState,
 					password: newPassword,
 					registrationResponse: challenge.data.registrationChallenge,
@@ -98,6 +105,52 @@ export const passwordActions = ({
 			},
 			() => true,
 		),
+
+	/**
+	 * Prove the signed-in user's current password, for example before
+	 * something sensitive, without touching the session. Works on a session
+	 * of any age, and returns the same `exportKey` sign-in does, which
+	 * brings it back to a device that no longer holds it.
+	 */
+	verifyPassword: (
+		{
+			fetchOptions: inline,
+			password,
+		}: { password: string; fetchOptions?: OpaqueFetchOptions },
+		fetchOptions?: OpaqueFetchOptions,
+	): Promise<OpaqueResult<VerifyPasswordData>> =>
+		run({ ...fetchOptions, ...inline }, async (post) => {
+			await ready;
+			const { clientLoginState, startLoginRequest } = client.startLogin({
+				password,
+			});
+			const challenge = await post("/opaque/verify-password/challenge", {
+				loginRequest: startLoginRequest,
+			});
+			if (challenge.error) return challenge;
+			const login = finishLogin({
+				clientLoginState,
+				loginResponse: challenge.data.challenge,
+				password,
+			});
+			if (!login) return fail("INVALID_PASSWORD", 401, "Unauthorized");
+			if (serverKeyMismatch(login.serverStaticPublicKey)) {
+				return fail("SERVER_KEY_MISMATCH", 400, "Bad Request");
+			}
+			const result = await post("/opaque/verify-password/complete", {
+				loginResult: login.finishLoginRequest,
+				state: challenge.data.state,
+			});
+			if (result.error) return result;
+			return {
+				data: {
+					...result.data,
+					exportKey: login.exportKey,
+					serverPublicKey: login.serverStaticPublicKey,
+				},
+				error: null,
+			};
+		}),
 
 	/**
 	 * Set an OPAQUE password on a signed-in account that has none,
