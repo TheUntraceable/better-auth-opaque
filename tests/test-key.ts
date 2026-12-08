@@ -2,5 +2,7 @@
 // test file may create. Test-only; never reuse outside this suite.
 // Kept apart from helpers.ts, whose better-auth/test import only loads under
 // vitest, so the manual server in tests/server.ts can share it.
+// Made by @serenity-kit/opaque 1.x; 0.9-format keys are covered by
+// legacy-setup.test.ts.
 export const TEST_OPAQUE_SERVER_KEY =
-	"bgTA0wwx_5WvwoyDHURXOsnN3u1y2uJLr1vXYGc1_F5yNgubuj6Pf4JVIM83aIWHHJ7GIPUxDW74-j8CEuv0Os4rE4lQ7GnBQk3nVLDl5s1J4BsNrPXqx_i-T44FaZYLQPDzr2huMv49zUIRxA15XVU9dFuzZZgf-XiaaNDnIA0";
+	"5paVIlTo9-rcIE18dimlvLmpiMqmvSOF-IGgjy9NqArHIMaTkLG7xPmntIH1Z6fA6opbAsSCljNy6H_kq6sMHmm6dNAtFRe0itR7LOW0ejEc2h3f-6oNR8vEWr_z6j0JVnNkSa4nHYpklg0PecFv34SN41lAUB8rUs3aK7mD4VQ";

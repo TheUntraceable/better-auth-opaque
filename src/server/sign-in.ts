@@ -70,7 +70,10 @@ export const signInEndpoints = (shared: Shared) => {
 						account && record
 							? await loginIdentity(account, record, ctx.body.email)
 							: {
-									credentialId: await fakeCredentialId(shared.serverSetup, email),
+									credentialId: await fakeCredentialId(
+										shared.configuredSetup,
+										email,
+									),
 								};
 
 					const { loginResponse, serverLoginState } = startLogin({

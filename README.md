@@ -33,7 +33,7 @@ bun add better-auth-opaque
 npm install better-auth-opaque
 ```
 
-Peer dependencies: `better-auth` 1.7.3 or newer and `zod` 4. `@serenity-kit/opaque` (the WebAssembly OPAQUE implementation) is installed automatically. The server plugin needs a global Web Crypto API (`globalThis.crypto`).
+Peer dependencies: `better-auth` 1.7.7 or newer ([why](#upgrading-from-2x)) and `zod` 4. `@serenity-kit/opaque` (the WebAssembly OPAQUE implementation) is installed automatically. The server plugin needs a global Web Crypto API (`globalThis.crypto`).
 
 The plugin adds two columns to the `account` table, `registrationRecord` and `credentialId`. Run your Better Auth migration (`npx @better-auth/cli migrate` or `generate`) after installing.
 
@@ -42,7 +42,7 @@ The plugin adds two columns to the `account` table, `registrationRecord` and `cr
 ### 1. Generate the server key
 
 ```bash
-npx @serenity-kit/opaque@0.9 create-server-setup
+npx @serenity-kit/opaque@1 create-server-setup
 ```
 
 ```env
@@ -244,7 +244,7 @@ Two rules follow from this:
 
 3.0.0 is a breaking release. Most apps only need to rerun migrations and rename `changePassword`, plus upgrade `better-auth` if they are coming from 2.0.x.
 
-* **`better-auth` 1.7.3 or newer is required** as a peer dependency, as in 2.1.0 (2.0.x bundled 1.3). The `Types of property 'getActions' are incompatible` / `Property 'opaque' does not exist` errors from 2.0.3 are gone: its published types gave `getActions` a `$fetch` typed as `BetterFetch` from `@better-fetch/fetch`, typed structurally since 2.1.0.
+* **`better-auth` 1.7.7 or newer is required** (2.0.x bundled 1.3): 1.7.0 to 1.7.2 need an `account.issuer` value the plugin never wrote, and releases before 1.7.7 have two OAuth security advisories. The `Types of property 'getActions' are incompatible` / `Property 'opaque' does not exist` errors from 2.0.3 are gone: its published types gave `getActions` a `$fetch` typed as `BetterFetch` from `@better-fetch/fetch`, typed structurally since 2.1.0.
 * **New `account.credentialId` column.** Run your migration. Records written by 2.x keep working through a fallback until the password is changed or reset, which moves the account to a credential id. 2.x bound each record to the email exactly as it was typed at sign-up, so those users must sign in with that same casing; any other casing fails with `INVALID_EMAIL_OR_PASSWORD`. Change-password on a 2.x account uses the stored, lower-cased email, so a 2.x user who registered in mixed case must reset their password rather than change it.
 * **`authClient.changePassword` is now `authClient.opaque.changePassword`.** The old name refers to Better Auth's built-in action.
 * **Change password requires a fresh session** (2.1.0 accepted any session), and by default it now issues this device a new session instead of signing it out with every other one.
@@ -253,7 +253,7 @@ Two rules follow from this:
 * **`dontRememberMe` is now `rememberMe`**, same semantics as `signIn.email`.
 * **Challenges expire after 2 minutes and are single-use** (2.x: 15 minutes, replayable).
 * **Email verification is honoured.** If `requireEmailVerification` is set, unverified users can no longer sign in with OPAQUE.
-* **`OPAQUE_SERVER_KEY` is now `serverSetup`.** The old name still works as a deprecated alias. One of them is required unless `NODE_ENV` is `development` or `test`; 2.x generated and printed a throwaway key in any environment.
+* **`OPAQUE_SERVER_KEY` is now `serverSetup`.** The old name still works as a deprecated alias, and keys made by 0.9 keep working unchanged. One of them is required unless `NODE_ENV` is `development` or `test`; 2.x generated and printed a throwaway key in any environment.
 * **Rate limits** now apply to every `/opaque/*` endpoint; see [Endpoints](docs/reference.md#endpoints).
 
 ## Development

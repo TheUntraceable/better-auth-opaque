@@ -4,7 +4,7 @@
 
 | Option | Default | Purpose |
 | :-- | :-- | :-- |
-| `serverSetup` | required unless `NODE_ENV` is `development` or `test` | The server setup from `create-server-setup`. Without it, development and test generate a per-process key (accounts do not survive a restart); any other environment throws when the plugin initialises. |
+| `serverSetup` | required unless `NODE_ENV` is `development` or `test` | The server setup from `npx @serenity-kit/opaque@1 create-server-setup`; one made by 0.9 also works (see [Security notes](#security-notes)). Without it, development and test generate a per-process key (accounts do not survive a restart); any other environment throws when the plugin initialises. |
 | `OPAQUE_SERVER_KEY` | none | Deprecated name for `serverSetup`, read only when `serverSetup` is not set. |
 | `sendResetPassword` | none | Delivers the reset email. `url` goes through the plugin's redirect endpoint and lands on `redirectTo?token=...`. |
 | `resetPasswordTokenExpiresIn` | `3600` | Reset token lifetime in seconds. |
@@ -85,6 +85,8 @@ Failures from Better Auth itself carry core's codes, such as `SESSION_NOT_FRESH`
 These add to the [Security](../README.md#security) section of the README.
 
 **2.x accounts and enumeration.** The challenge for an account still on a 2.x record depends on the casing of the typed email, while an unknown email and a 3.x account answer the same in any casing. Two challenges with the same login request can therefore tell a 2.x account apart until its password is changed or reset.
+
+**Server keys from 0.9.** 2.x and the 3.0.0 pre-releases used `@serenity-kit/opaque` 0.9, whose server setup holds the OPRF seed, the server's private key and the private key of a fake client that answers for unknown emails. 1.x keeps that fake client's public key instead and cannot read most 0.9 setups. When the configured value does not parse, the plugin derives the fake client's public key from it at startup and uses the result in memory only; the configured value is never rewritten, so moving back to a 0.9-based release keeps working too. The OPRF seed and server key carry over as they are, so every record, export key and the server public key stay the same. About one 0.9 setup in eight already parses as a 1.x one and is used as given. Its last 32 bytes then serve as the fake client's public key: a point whose private key nobody knows, which works just as well, because that key only feeds the server's side of the key exchange for unknown emails and never appears in a response. The identifier for an unknown email is derived from the configured value, not the converted one, so an unknown email gets the same OPRF evaluation before and after the upgrade, as a registered one does.
 
 **Reset links.** The emailed link starts with Better Auth's base URL. Set `baseURL` (or `BETTER_AUTH_URL`): without it Better Auth takes the host from each request, so a request sent with another `Host` header gets the victim a link to that host. Changing, setting or resetting a password ends every reset token issued before it.
 

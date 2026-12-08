@@ -81,14 +81,16 @@ export async function matchesLoginIdentity(
  * could tell the OPRF evaluations apart). Keyed on the server setup, which
  * already determines every real evaluation: keyed on the auth secret,
  * rotating that secret would change the answers for unknown emails only.
+ * For the same reason it takes the setup as configured, not the in-memory
+ * conversion of a 0.9 one, so upgrading the library changes nothing here.
  */
 export function fakeCredentialId(
-	serverSetup: string,
+	configuredSetup: string,
 	email: string,
 ): Promise<string> {
 	return makeSignature(
 		`better-auth-opaque:fake-credential:${email}`,
-		serverSetup,
+		configuredSetup,
 	);
 }
 

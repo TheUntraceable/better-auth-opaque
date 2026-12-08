@@ -21,8 +21,8 @@ import {
 } from "./state.js";
 import { type AfterHook, twoFactorSignInHooks } from "./two-factor.js";
 
-// Sizes produced by @serenity-kit/opaque 0.9 (ristretto255, fixed-size
-// outputs), expressed in unpadded base64url characters.
+// Sizes produced by @serenity-kit/opaque (ristretto255, fixed-size outputs,
+// the same in 0.9 and 1.x), expressed in unpadded base64url characters.
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const REGISTRATION_REQUEST_CHARS = 43; // 32 bytes
 const REGISTRATION_RECORD_CHARS = 256; // 192 bytes
@@ -76,7 +76,44 @@ function rejectMalformed<T>(run: () => T): T {
 }
 
 const GENERATE_HINT =
-	"Generate one with: npx @serenity-kit/opaque@0.9 create-server-setup";
+	"Generate one with: npx @serenity-kit/opaque@1 create-server-setup";
+
+const fromBase64url = (value: string) =>
+	Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+		c.charCodeAt(0),
+	);
+const toBase64url = (bytes: Uint8Array) =>
+	btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+
+/**
+ * @serenity-kit/opaque 0.9 lays a setup out as oprfSeed(64) || serverKey(32)
+ * || fakeClientSecretKey(32), and 1.x ends it in the fake client's public key
+ * instead. Real accounts depend only on the first 96 bytes, so converting
+ * keeps every record, export key and the server public key. Some 0.9 setups
+ * already parse as 1.x ones and are used as given: the last 32 bytes then
+ * read as a point whose discrete log nobody knows, which serves the fake
+ * client equally well, since its key never leaves the server's side of the
+ * key exchange for unknown emails.
+ */
+function toCurrentSetup(configured: string): string {
+	try {
+		server.getPublicKey(configured);
+		return configured;
+	} catch {}
+	const legacy = fromBase64url(configured);
+	if (legacy.length !== 128) throw new Error("not a 0.9 setup");
+	// getPublicKey derives from the server key slot alone; a fresh setup
+	// supplies the other slots in a form 1.x parses.
+	const probe = fromBase64url(server.createSetup());
+	probe.set(legacy.subarray(96), 64);
+	const converted = new Uint8Array(128);
+	converted.set(legacy.subarray(0, 96));
+	converted.set(fromBase64url(server.getPublicKey(toBase64url(probe))), 96);
+	return toBase64url(converted);
+}
 
 type WithoutSetup<T> = Omit<T, "serverSetup">;
 
@@ -88,6 +125,8 @@ export const createShared = (options: OpaqueOptions) => {
 		options,
 		// All assigned by init, which better-auth runs before serving any request.
 		serverSetup: "",
+		// The setup as configured, before any 0.9 conversion; see fakeCredentialId.
+		configuredSetup: "",
 		requireVerification: false,
 		signUpDisabled: false,
 		twoFactorUnsupported: false,
@@ -98,15 +137,17 @@ export const createShared = (options: OpaqueOptions) => {
 			const configured = options.serverSetup ?? options.OPAQUE_SERVER_KEY;
 			if (configured) {
 				try {
-					server.getPublicKey(configured);
+					shared.serverSetup = toCurrentSetup(configured);
+					server.getPublicKey(shared.serverSetup);
 				} catch {
 					throw new Error(
 						"[better-auth-opaque] serverSetup is not a valid OPAQUE server setup",
 					);
 				}
-				shared.serverSetup = configured;
+				shared.configuredSetup = configured;
 			} else if (isDevelopment() || isTest()) {
 				shared.serverSetup = server.createSetup();
+				shared.configuredSetup = shared.serverSetup;
 				ctx.logger.warn(
 					`[better-auth-opaque] serverSetup not set. A temporary key was generated for this process; accounts registered now will stop working on restart. ${GENERATE_HINT}`,
 				);

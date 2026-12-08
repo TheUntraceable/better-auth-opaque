@@ -21,7 +21,9 @@ Changes are relative to 2.1.0, the last published release.
 - `OPAQUE_SERVER_KEY` renamed to `serverSetup`. The old name still works as a deprecated alias, so this is not breaking.
 - Behaviour change: rate limits on every `/opaque/*` endpoint, per IP and path (2.x had none): 3 per 60 s for the reset-password request, 3 per 10 s for each `*/challenge` endpoint, 5 per 10 s for the rest. The new `rateLimit: { window, max }` option replaces them with one rule.
 - Behaviour change: `insecureCreateSessionOnRegister` is ignored while email verification is required, like core's `autoSignIn`, and a failed session insert returns 500 `FAILED_TO_CREATE_SESSION` instead of a session-less success.
-- `better-auth` peer range is `^1.7.3` (was `^1.7.0`). 1.7.0 to 1.7.2 require an `account.issuer` value the plugin never wrote, so sign-up failed there with a 500.
+- `better-auth` peer range is `^1.7.7` (was `^1.7.0`). 1.7.0 to 1.7.2 require an `account.issuer` value the plugin never wrote, so sign-up failed there with a 500, and releases before 1.7.7 carry two advisories in Better Auth's own OAuth code (GHSA-965c-763c-88jm, GHSA-r4xp-prcw-77qf).
+- `@serenity-kit/opaque` is `^1.1.0` (was `^0.9.0`). 1.x implements the final RFC 9807 (opaque-ke 4); 0.9 was built on a pre-RFC draft (opaque-ke 3). It also stops the `using deprecated parameters for the initialization function` warning 0.9 printed under Node. Messages, registration records and export keys are unchanged, so clients still running 0.9 keep working against the new server.
+- Server keys made by 0.9 for 2.x or a 3.0.0 pre-release keep working unchanged: same configured value, same accounts and export keys, same server public key, so a pinned `serverPublicKey` stays valid. 1.x stores the setup's last 32 bytes differently; the plugin converts such a key in memory at startup and never writes it back. See the [reference](docs/reference.md#security-notes). New keys come from `npx @serenity-kit/opaque@1 create-server-setup`.
 - `typescript` is no longer a peer dependency.
 
 ### Added
