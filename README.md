@@ -14,7 +14,7 @@ With OPAQUE the password never leaves the device. The server stores a per-user r
 * **Export key.** Every sign-up, sign-in, password change, set, reset and verify gives the client a 64-byte secret derived from the password, stable until the password is changed, set or reset, even to the same value. Use it to unlock client-side encrypted data.
 * **Session key.** Each sign-in also yields a fresh key that both sides derive. The server never stores its copy; the `onSessionKey` option is the only way to use it there.
 * **Complete password lifecycle.** Sign up, sign in, change password, set a password on a social-login account, email-based password reset, and re-verifying a signed-in user's password, all OPAQUE-native.
-* **Usernames.** With Better Auth's `username` plugin, sign up with a username and sign in with it or the email, with the same guarantees.
+* **Usernames.** With Better Auth's `username` plugin, sign up with a username and sign in with it or the email. Someone who knows a username can test whether a guessed email belongs to it (see [Security](#security)).
 * **Server key pinning.** The client can pin the server's OPAQUE public key and refuse a swapped key or a man-in-the-middle.
 * **Enumeration resistant by design.** Unknown emails get a real challenge computed under a deterministic fake record, the same query count, and the same response shape (see [Security](#security)).
 * **Plays by Better Auth's rules.** Email verification, `rememberMe`, session refresh signals, rate limits, error codes, additional user fields, `auth.api.*` access and the test utilities all work.
@@ -95,7 +95,8 @@ export const authClient = createAuthClient({
     plugins: [
         opaqueClient({
             // Optional: pin the server's OPAQUE public key.
-            // Get it once with: server.getPublicKey(process.env.OPAQUE_SERVER_KEY)
+            // Copy it from the `serverPublicKey` any action returns, for example one sign-in.
+            // (`server.getPublicKey` from @serenity-kit/opaque 1.x rejects most keys made by 0.9.)
             serverPublicKey: process.env.NEXT_PUBLIC_OPAQUE_SERVER_PUBLIC_KEY,
         }),
     ],
@@ -238,6 +239,8 @@ Two rules follow from this:
 
 **Account enumeration.** The sign-in challenge for an unknown email is computed under a fake record with a deterministic credential id, performs the same database queries as the real path, and returns a response of identical shape and size. Sign-up and reset-password requests respond identically for known and unknown emails. The exception is an additional user field with a database `unique` constraint: the insert fails only for new emails, so sign-up completion tells them apart; keep such fields out of sign-up or set them after sign-in. This only holds if the rest of your configuration does too: Better Auth's own `/sign-up/email` reveals existing emails by default, so either keep `emailAndPassword` disabled or configure it to respond generically. Debug logs never include the email or whether it exists.
 
+**Usernames and emails are linkable.** A username and its email open the same record, so the challenge for either is computed under the same credential id. Anyone who sends one login request twice, once with a username and once with a guessed email, can tell from the two challenges whether they are the same account, and no failed sign-in reaches the server. The challenge rate limit is the only brake. Whether a username or an email exists at all stays hidden as before.
+
 **Timing.** The sign-in challenge does matched work for real and unknown accounts; sign-up completion and the reset request do not, and `timingSafeResponseMs` pads them. See the [reference](docs/reference.md#security-notes).
 
 **Handshake state.** The state blob handed to the client between the two steps is encrypted with the Better Auth secret, padded to a fixed size, bound to its purpose (sign-in state cannot complete a password change), expires after `challengeExpiresIn` seconds, and can be completed exactly once. Consumption is atomic (Better Auth's `consumeVerificationValue`), so concurrent requests carrying the same state, or the same reset token, cannot both succeed. A challenge minted before a password change cannot complete after it.
@@ -262,7 +265,8 @@ Two rules follow from this:
 * **Response shapes** now match core: sign-in returns `{ redirect: false, token, user }`, change-password `{ token, user }`, sign-up `{ status, token }`. The client adds `exportKey`, `sessionKey`, `previousExportKey` and `serverPublicKey` where they apply.
 * **`dontRememberMe` is now `rememberMe`**, same semantics as `signIn.email`.
 * **Challenges expire after 2 minutes and are single-use** (2.x: 15 minutes, replayable).
-* **Email verification is honoured.** If `requireEmailVerification` is set, unverified users can no longer sign in with OPAQUE.
+* **Email verification is honoured.** If `requireEmailVerification` is set, unverified users can no longer sign in with OPAQUE. 2.x never marked anyone verified and sent no verification email, so unless your app verified them another way, every 2.x user is blocked. Set `emailVerification.sendOnSignIn` so they get the email at their next sign-in, or mark existing users verified before you upgrade.
+* **No way back for new records.** An account created under 3.x, or whose password was changed, set or reset there, is bound to its credential id and cannot sign in under 2.1.0.
 * **`OPAQUE_SERVER_KEY` is now `serverSetup`.** The old name still works as a deprecated alias, and keys made by 0.9 keep working unchanged. One of them is required unless `NODE_ENV` is `development` or `test`; 2.x generated and printed a throwaway key in any environment.
 * **Rate limits** now apply to every `/opaque/*` endpoint; see [Endpoints](docs/reference.md#endpoints).
 
